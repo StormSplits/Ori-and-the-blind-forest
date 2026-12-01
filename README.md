@@ -2,7 +2,7 @@
 
 ![Ori Co-op cover illustration with a twilight forest and the launcher's Host and Join controls](assets/ori-coop-cover.jpg)
 
-> **Before you can play co-op:** Both players must complete the prologue, which takes about five minutes. Your teammate will appear once both of you have finished it.
+> **Both players must finish the prologue before playing co-op.** It takes about five minutes, and your teammate appears once both of you have finished.
 
 Ori Co-op is an unofficial two-player mod for **Ori and the Blind Forest: Definitive Edition**. It adds a Windows launcher, shared world progress, a teammate HUD, and co-op controls for two players on a LAN or Radmin VPN.
 
