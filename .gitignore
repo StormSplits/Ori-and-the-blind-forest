@@ -1,0 +1,10 @@
+/OriCoop/profiles/
+/OriCoop/deps/
+/OriCoop/bin/*
+!/OriCoop/bin/OriCoop.dll
+*.log
+*.sav
+*.zip
+*.pdb
+.env
+.env.*
