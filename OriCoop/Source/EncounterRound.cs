@@ -48,7 +48,7 @@ namespace OriCoop
         public Guid Ready, Round, Gather;
         public EncounterPlayer Player;
         public EncounterCheckpoint Checkpoint;
-        public bool StoryFinished;
+        public bool StoryFinished, RewardGather;
 
         public void Write(BinaryWriter writer)
         {
@@ -58,7 +58,11 @@ namespace OriCoop
             Checkpoint.Write(writer);
             writer.Write(StoryFinished);
             writer.Write(Gather != Guid.Empty);
-            if (Gather != Guid.Empty) writer.Write(Gather.ToByteArray());
+            if (Gather != Guid.Empty)
+            {
+                writer.Write(Gather.ToByteArray());
+                writer.Write(RewardGather);
+            }
         }
 
         public static EncounterReport Read(BinaryReader reader)
@@ -71,7 +75,11 @@ namespace OriCoop
                 Checkpoint = EncounterCheckpoint.Read(reader),
                 StoryFinished = reader.ReadBoolean()
             };
-            if (reader.ReadBoolean()) report.Gather = new Guid(reader.ReadBytes(16));
+            if (reader.ReadBoolean())
+            {
+                report.Gather = new Guid(reader.ReadBytes(16));
+                report.RewardGather = reader.ReadBoolean();
+            }
             if (report.Player > EncounterPlayer.Returned) throw new InvalidDataException("Invalid encounter player state");
             return report;
         }

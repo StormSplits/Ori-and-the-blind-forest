@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace OriCoop
 {
-    [BepInPlugin(Id, "Ori DE LAN Co-op", "0.4.0")]
+    [BepInPlugin(Id, "Ori DE LAN Co-op", "0.5.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         private const string Id = "ori.de.lan.coop";
@@ -22,6 +22,7 @@ namespace OriCoop
         private TeammateRenderer avatar;
         private CoopActions coop;
         private SharedCombat combat;
+        private EnemyLoot loot;
         private SharedSceneMotion motion;
         private ProtectedEncounters encounters;
         private CoopHud hud;
@@ -74,8 +75,10 @@ namespace OriCoop
                 campaign = new SharedCampaign(hosting, profile, harmony);
                 coop = new CoopActions(hosting, profile, Config, harmony, campaign);
                 combat = new SharedCombat(hosting, coop, harmony);
+                loot = new EnemyLoot(campaign, harmony);
                 motion = new SharedSceneMotion(hosting, combat, harmony);
                 encounters = new ProtectedEncounters(hosting, harmony, Config, message => Logger.LogInfo(message));
+                encounters.AttachWorld(campaign);
                 hud = new CoopHud(Config, hosting);
                 session = new PeerSession(hosting, address, port, secret, profile);
                 avatar = new TeammateRenderer(hud.Color);
@@ -223,6 +226,7 @@ namespace OriCoop
                         {
                             coop.Read(reader, sein);
                             combat.Read(reader);
+                            loot.Read(reader, now);
                             motion.Read(reader, now);
                             encounters.Read(reader, now);
                             if (reader.BaseStream.Position != reader.BaseStream.Length)
@@ -238,6 +242,7 @@ namespace OriCoop
             encounters.Update(sein, frame, connected, now);
             sein = CurrentPlayer();
             campaign.Update(sein, now);
+            loot.Update(sein, now);
             if (now >= nextSend)
             {
                 nextSend = now + 0.025f;
@@ -248,6 +253,7 @@ namespace OriCoop
                 {
                     coop.Write(writer, now);
                     combat.Write(writer, now);
+                    loot.Write(writer, now);
                     motion.Write(writer);
                     encounters.Write(writer);
                     session.Publish(currentFrame, campaign.Send(stream.ToArray()));

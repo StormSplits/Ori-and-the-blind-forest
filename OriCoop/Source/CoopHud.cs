@@ -115,9 +115,9 @@ namespace OriCoop
             Paint(new Rect(rect.x + 17, rect.y + 15, 21, 21), mote, Gold);
             Paint(new Rect(rect.xMax - 38, rect.y + 15, 21, 21), mote, Gold);
             GUI.Label(new Rect(rect.x + 38, rect.y + 8, rect.width - 76, 32),
-                encounter.InvitePrompt ? "Your teammate is waiting" : "Both players needed", centerTitle);
-            string line = connected ? encounter.GatherDetail : "Waiting for your teammate to connect";
-            if (connected && encounter.GatherHint != "Unassigned" && !line.StartsWith("Invite sent") &&
+                encounter.GatherTitle, centerTitle);
+            string line = connected || encounter.GatherTitle == "Reward visit" ? encounter.GatherDetail : "Waiting for your teammate to connect";
+            if ((connected || encounter.GatherTitle == "Reward visit") && encounter.GatherHint != "Unassigned" && !line.StartsWith("Invite sent") &&
                 !line.StartsWith("Traveling") && !line.StartsWith("Unsafe") && !line.StartsWith("This"))
                 line = "[" + encounter.GatherHint + "]  " + line;
             GUI.Label(new Rect(rect.x + 10, rect.y + 40, rect.width - 20, 22), line, centerDetail);

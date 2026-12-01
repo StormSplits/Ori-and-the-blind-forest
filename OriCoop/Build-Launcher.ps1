@@ -1,8 +1,9 @@
+param([string]$OutputPath)
 $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319'
 $wpf = Join-Path $framework 'WPF'
 $source = Join-Path $PSScriptRoot 'Launcher'
-$output = Join-Path $PSScriptRoot 'Ori Co-op.exe'
+$output = if ($OutputPath) { $OutputPath } else { Join-Path $PSScriptRoot 'Ori Co-op.exe' }
 $compilerArgs = @('/nologo','/target:winexe','/optimize+','/warn:4','/warnaserror+',("/out:$output"))
 $compilerArgs += @('PresentationCore.dll','PresentationFramework.dll','WindowsBase.dll','UIAutomationTypes.dll','UIAutomationProvider.dll') |
     ForEach-Object { '/reference:' + (Join-Path $wpf $_) }

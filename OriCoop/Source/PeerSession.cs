@@ -76,8 +76,8 @@ namespace OriCoop
 
     internal sealed class PeerSession : IDisposable
     {
-        private const uint Protocol = 0x3443524F;
-        internal const int MaxPayload = 4096;
+        private const uint Protocol = 0x3543524F;
+        internal const int MaxPayload = 8192;
         private sealed class Packet
         {
             public readonly PlayerFrame Frame;

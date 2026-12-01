@@ -6,11 +6,11 @@
 
 Ori Co-op is an unofficial two-player mod for **Ori and the Blind Forest: Definitive Edition**. It adds a Windows launcher, shared world progress, a teammate HUD, and co-op controls for two players on a LAN or Radmin VPN.
 
-**Version 0.4.0** supports the Windows Steam edition, build `1096284`. Each player needs a copy of the game. The mod is a development release. The launcher, connections, keyboard remapping, and selected encounter flows were tested locally with two game instances. A full two-PC Radmin VPN playthrough and physical controller remapping are still unverified.
+**Version 0.5.0** is a co-op test build for the Windows Steam edition, build `1096284`. Each player needs a copy of the game. Use the same mod version on both PCs. The full campaign still needs a two-PC playthrough.
 
 ## Download and install
 
-1. Both players download **OriCoop-0.4.0.zip** from the release page. You can also use **Code → Download ZIP** on the repository and take the nested `OriCoop` folder from the extracted source. Use the complete folder so the executable can find its plugin and scripts. [Download Ori Co-op 0.4.0](https://github.com/StormSplits/Ori-and-the-blind-forest/releases/tag/v0.4.0)
+1. Both players download **OriCoop-0.5.0.zip** and extract the complete `OriCoop` folder. The launcher needs the plugin and scripts beside it. [Download Ori Co-op 0.5.0](https://github.com/StormSplits/Ori-and-the-blind-forest/releases/tag/v0.5.0)
 2. In Steam, right-click **Ori and the Blind Forest: Definitive Edition** and choose **Manage → Browse local files**. Put the `OriCoop` folder beside `oriDE.exe`.
 3. For a fresh installation, download the official **BepInEx 5.4.23.2 Windows x86** archive. Create `OriCoop/deps` if needed and put `BepInEx_win_x86_5.4.23.2.zip` there as a ZIP. The installer checks its SHA-256 and extracts it. [Download BepInEx for Windows x86](https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.2/BepInEx_win_x86_5.4.23.2.zip)
 4. Close Ori. Open **Ori Co-op.exe** inside `OriCoop` and select **Install co-op support** or **Update co-op support** if shown. Keep `OriCoop/profiles` when upgrading. The installer stops if it detects a conflicting loader.
@@ -34,7 +34,7 @@ Open **Controls** in the launcher for the selected role and profile. Click a bin
 | --- | --- |
 | `F3` | Share health with a nearby teammate. |
 | `F4` | Share energy with a nearby teammate. |
-| `F5` | Send or accept a travel invitation at a protected entrance. |
+| `F5` | Send or accept a travel invitation at a protected entrance or shared reward. Press again to return from a reward visit. |
 | `F6` | Spend one energy to shield a teammate from enemy hits. |
 | `F7` | Bash off a nearby teammate after unlocking Bash. |
 | `F8` | Meet your teammate at an activated Spirit Well from safe ground. |
@@ -43,7 +43,11 @@ Open **Controls** in the launcher for the selected role and profile. Click a bin
 
 When the game displays **Both players needed**, stand on safe ground and press **F5**. Your teammate uses their own binding to accept and travel to you. In ordinary combat, the player who dies returns to their own checkpoint. In supported protected encounters, they spectate until the survivor reaches a valid checkpoint or the team wipes and retries.
 
-The host's **Difficulty** setting applies to both players. Each player can choose a **Loadout** and adjust **Display** settings in their profile's `BepInEx/config/ori.de.lan.coop.cfg` with the game closed. Each player keeps their own native Ability Tree.
+When **Shared reward nearby** appears, **F5** offers your teammate a visit. The teammate accepts from safe ground. After collecting the reward, the visiting player presses **F5** to return to the spot they left. Shared pickups and abilities also update for both players when you explore separately.
+
+The host saves confirmed unlocks, pickups and supported encounter clears. The beetle wall and the gate after meeting Sein reopen for a teammate who arrives later. The update also reads those two clears from an existing host checkpoint. Normal enemy XP from either player’s pickup is awarded once to both players. Mirrored health and energy drops restore each player’s own resources.
+
+The host's **Difficulty** setting applies to both players. Each player can choose a **Loadout** and adjust **Display** settings in their profile's `BepInEx/config/ori.de.lan.coop.cfg` with the game closed. Learned traversal abilities and Ability Tree upgrades are shared. Ability Point balances are tracked individually, and receiving a teammate’s upgrade uses no points.
 
 ## Troubleshooting
 
@@ -68,4 +72,3 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\OriCoop\Build-Launcher
 The build writes `OriCoop/bin/OriCoop.dll` and `OriCoop/Ori Co-op.exe`. Run the launcher to install or update the plugin.
 
 - [AI-assisted setup guide and release checksums](readai.md)
-- [Standalone launcher executable](https://github.com/StormSplits/Ori-and-the-blind-forest/releases/download/v0.4.0/Ori-Coop.exe). Place it inside the complete `OriCoop` folder if replacing an existing launcher.

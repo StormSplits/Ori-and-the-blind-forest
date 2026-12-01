@@ -18,7 +18,7 @@ namespace OriCoop
         {
             new CoopControl("DonateHealth", "Share health", "F3"),
             new CoopControl("DonateEnergy", "Share energy", "F4"),
-            new CoopControl("GatherAtEntrance", "Gather at an entrance", "F5"),
+            new CoopControl("GatherAtEntrance", "Meet teammate or return", "F5"),
             new CoopControl("Shield", "Shield teammate", "F6"),
             new CoopControl("TeammateBash", "Bash off teammate", "F7"),
             new CoopControl("MeetAtSpiritWell", "Meet at Spirit Well", "F8"),

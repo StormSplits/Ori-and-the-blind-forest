@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using Core;
 using Game;
 using HarmonyLib;
@@ -14,14 +13,21 @@ namespace OriCoop
         private sealed class EnemyState
         {
             public RespawningPlaceholder Spawn;
+            public SceneRoot Root;
             public Guid Id, Scene;
             public Enemy Actor;
-            public bool IsReplica, Hidden, Scaled;
+            public bool IsReplica, Scaled;
+            public float LastRemote = float.NegativeInfinity;
+            public float LastPublished = float.NegativeInfinity;
+            public Guid Life = Guid.NewGuid();
+            public Vector3 Position { get { return Spawn ? Spawn.Position : Actor.Position; } }
+            public bool Dead { get { return Spawn ? Spawn.EntityIsDead : Actor && Actor.DamageReciever && Actor.DamageReciever.NoHealthLeft; } }
+            public bool Loaded { get { return Spawn ? Spawn.gameObject.activeInHierarchy : Root && Root.gameObject.activeInHierarchy && Actor; } }
         }
 
         private struct EnemyFrame
         {
-            public Guid Id, Animation;
+            public Guid Id, Life, Animation;
             public Vector3 Position;
             public float Health, MaxHealth, AnimationTime;
             public byte Flags;
@@ -29,7 +35,7 @@ namespace OriCoop
 
         private struct Hit
         {
-            public Guid Target;
+            public Guid Target, Life;
             public int Sequence;
             public DamageType Type;
             public float Damage, Expiry;
@@ -38,9 +44,7 @@ namespace OriCoop
 
         private const int FrameLimit = 10;
         private const int HitLimit = 6;
-        private static readonly FieldInfo SpawnKilled = AccessTools.Field(typeof(RespawningPlaceholder), "m_isKilled");
-        private static readonly FieldInfo RespawnPending = AccessTools.Field(typeof(RespawningPlaceholder), "m_needsToRespawn");
-        private static readonly FieldInfo RespawnAt = AccessTools.Field(typeof(RespawningPlaceholder), "m_respawnTime");
+        private const float ReplicaLease = 0.8f;
         private static SharedCombat instance;
         private readonly bool host;
         private readonly Guid senderId = Guid.NewGuid();
@@ -50,13 +54,15 @@ namespace OriCoop
         private readonly List<EnemyState> visible = new List<EnemyState>();
         private readonly List<Hit> outgoing = new List<Hit>();
         private readonly Dictionary<Guid, TextureAnimation> animations = new Dictionary<Guid, TextureAnimation>();
+        private readonly Dictionary<Guid, float> remotePublications = new Dictionary<Guid, float>();
+        private readonly Dictionary<SceneRoot, List<EnemyState>> authoredEnemies = new Dictionary<SceneRoot, List<EnemyState>>();
+        private readonly List<SceneRoot> unloadedScenes = new List<SceneRoot>();
         private Guid remoteSender;
         private int hitSequence, seenHit, rotation;
         private float nextAnimationScan;
         private float lastLocalAttack;
         private PlayerFrame peer;
         private SeinCharacter local;
-        private Guid localScene;
         private bool dispatching;
 
         public bool TryIdentify(Enemy enemy, out Guid id)
@@ -80,6 +86,8 @@ namespace OriCoop
                 postfix: new HarmonyMethod(typeof(SharedCombat), "SuspendReplica"));
             harmony.Patch(AccessTools.DeclaredMethod(typeof(RespawningPlaceholder), "Spawn"),
                 postfix: new HarmonyMethod(typeof(SharedCombat), "RegisterSpawn"));
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(RespawningPlaceholder), "UpdateSpawnState"),
+                prefix: new HarmonyMethod(typeof(SharedCombat), "WaitForAuthorityRespawn"));
             harmony.Patch(AccessTools.DeclaredMethod(typeof(EntityController), "OnAnimationEnd"),
                 prefix: new HarmonyMethod(typeof(SharedCombat), "AllowAnimationLogic"));
             harmony.Patch(AccessTools.PropertyGetter(typeof(EntityController), "NearSein"),
@@ -93,7 +101,7 @@ namespace OriCoop
 
         private void AddSpawn(RespawningPlaceholder spawn)
         {
-            if (!spawn || !spawn.IsGuidInitialized() || !(spawn.CurrentEntity is Enemy)) return;
+            if (!spawn || !spawn.IsGuidInitialized()) return;
             var root = SceneRoot.FindFromTransform(spawn.transform);
             if (!root || root.MetaData == null) return;
             Guid scene = new Guid(root.MetaData.SceneMoonGuid.ToByteArray());
@@ -104,12 +112,36 @@ namespace OriCoop
                 state = new EnemyState { Spawn = spawn, Id = id, Scene = scene };
                 enemies.Add(id, state);
             }
+            if (!ReferenceEquals(state.Spawn, spawn)) state.LastRemote = float.NegativeInfinity;
             if (!ReferenceEquals(state.Actor, null)) actors.Remove(state.Actor);
             state.Spawn = spawn;
-            state.Actor = (Enemy)spawn.CurrentEntity;
-            state.Hidden = false;
+            state.Actor = spawn.CurrentEntity as Enemy;
             state.Scaled = false;
-            actors[state.Actor] = state;
+            if (state.Actor)
+            {
+                state.Life = Guid.NewGuid();
+                actors[state.Actor] = state;
+            }
+        }
+
+        internal static bool IdentifyDropSource(DamageReciever receiver, out Guid scene, out Guid id)
+        {
+            scene = id = Guid.Empty;
+            var entity = receiver as EntityDamageReciever;
+            EnemyState state;
+            if (instance == null || !instance.local || !entity || !entity.Entity ||
+                !instance.actors.TryGetValue(entity.Entity, out state) || state.IsReplica) return false;
+            scene = state.Scene;
+            id = state.Life;
+            return true;
+        }
+
+        private static bool WaitForAuthorityRespawn(RespawningPlaceholder __instance)
+        {
+            EnemyState state;
+            return instance == null || !__instance.EntityIsDead || !__instance.IsGuidInitialized() ||
+                !instance.enemies.TryGetValue(new Guid(__instance.MoonGuid.ToByteArray()), out state) ||
+                !ReferenceEquals(state.Spawn, __instance) || !state.IsReplica;
         }
 
         private static void SuspendReplica(Entity __instance, ref bool __result)
@@ -129,7 +161,7 @@ namespace OriCoop
             var combat = instance;
             EnemyState state;
             if (combat == null || combat.peer == null || !combat.peer.Active ||
-                !combat.actors.TryGetValue(__instance, out state) || state.IsReplica || state.Scene != combat.peer.Scene) return;
+                !combat.actors.TryGetValue(__instance, out state) || state.IsReplica) return;
             Vector3 position = CoopActions.Position(combat.peer);
             if ((__instance.Position - position).sqrMagnitude < (__instance.Position - __result).sqrMagnitude)
                 __result = position;
@@ -140,7 +172,7 @@ namespace OriCoop
             var combat = instance;
             EnemyState state;
             if (__result || combat == null || !combat.local || combat.peer == null || !combat.peer.Active ||
-                !__instance.Entity || !combat.actors.TryGetValue(__instance.Entity, out state) || state.IsReplica || state.Scene != combat.peer.Scene) return;
+                !__instance.Entity || !combat.actors.TryGetValue(__instance.Entity, out state) || state.IsReplica) return;
             __result = (__instance.Entity.Position - CoopActions.Position(combat.peer)).sqrMagnitude < 144f;
         }
 
@@ -171,7 +203,7 @@ namespace OriCoop
             }
             if (PlayerHit(__0.Type) && __0.Amount > 0 && combat.outgoing.Count < HitLimit)
             {
-                combat.outgoing.Add(new Hit { Target = state.Id, Sequence = ++combat.hitSequence,
+                combat.outgoing.Add(new Hit { Target = state.Id, Life = state.Life, Sequence = ++combat.hitSequence,
                     Type = __0.Type, Damage = Mathf.Min(__0.Amount, 128f), Force = Vector2.ClampMagnitude(__0.Force, 120f),
                     Expiry = Time.realtimeSinceStartup + 1.5f });
             }
@@ -183,8 +215,11 @@ namespace OriCoop
             local = player;
             peer = remote;
             visible.Clear();
-            if (!local) return;
-            localScene = CoopActions.SceneAt(local.Position);
+            if (!local)
+            {
+                foreach (var state in enemies.Values) state.IsReplica = false;
+                return;
+            }
             if (Core.Input.SpiritFlame.OnPressed) lastLocalAttack = Time.realtimeSinceStartup;
             foreach (var spawn in RespawningPlaceholder.All)
             {
@@ -196,35 +231,79 @@ namespace OriCoop
                     AddSpawn(spawn);
                     if (!enemies.TryGetValue(id, out state) || !ReferenceEquals(state.Spawn, spawn)) continue;
                 }
-                bool peerOwnsScene = peer != null && peer.Active && peer.Scene == state.Scene &&
-                    (CoopActions.Position(peer) - state.Spawn.Position).sqrMagnitude < 3600f;
-                bool replica = peerOwnsScene && (!host || localScene != state.Scene);
-                if (state.IsReplica && !replica && state.Hidden && state.Actor && state.Actor.DamageReciever.NoHealthLeft)
+                UpdateEnemy(state);
+            }
+            if (!Scenes.Manager) return;
+            foreach (var scene in Scenes.Manager.ActiveScenes)
+            {
+                var root = scene.SceneRoot;
+                if (!root || !root.SaveSceneManager || !scene.IsVisible || !scene.HasStartBeenCalled || scene.MetaData == null) continue;
+                List<EnemyState> placed;
+                if (!authoredEnemies.TryGetValue(root, out placed))
                 {
-                    spawn.DestroyCurrentInstance();
-                    actors.Remove(state.Actor);
-                    state.Actor = null;
-                    SpawnKilled.SetValue(spawn, true);
-                    bool respawn = spawn.RespawnOnTimeout && spawn.RespawnTime > 0f;
-                    RespawnPending.SetValue(spawn, respawn);
-                    if (respawn) RespawnAt.SetValue(spawn, GameController.Instance.GameTime + spawn.RespawnTime);
-                }
-                state.IsReplica = replica;
-                if (!replica && state.Actor && !state.Scaled && state.Actor.DamageReciever &&
-                    (state.Actor.Position - local.Position).sqrMagnitude < 3600f)
-                {
-                    if (peer != null && peer.Active)
+                    placed = new List<EnemyState>();
+                    authoredEnemies.Add(root, placed);
+                    foreach (var enemy in root.GetComponentsInChildren<Enemy>(true))
                     {
-                        float scale = coop.Difficulty == CoopDifficulty.Casual ? 1f : coop.Difficulty == CoopDifficulty.Hardcore ? 1.65f : 1.28f;
-                        state.Actor.DamageReciever.MaxHealth *= scale;
-                        state.Actor.DamageReciever.Health *= scale;
-                        state.Scaled = true;
+                        if (!enemy.IsGuidInitialized() || !ReferenceEquals(root.SaveSceneManager.IdToSaveSerialize(enemy.MoonGuid), enemy)) continue;
+                        var state = new EnemyState { Root = root, Id = new Guid(enemy.MoonGuid.ToByteArray()),
+                            Actor = enemy, Scene = new Guid(scene.MetaData.SceneMoonGuid.ToByteArray()) };
+                        enemies[state.Id] = state;
+                        actors[enemy] = state;
+                        placed.Add(state);
                     }
                 }
-                if (!replica && !host && state.Scene != localScene) continue;
-                if (!replica && (state.Spawn.Position - local.Position).sqrMagnitude < 3600f && (state.Actor || spawn.EntityIsDead))
-                    visible.Add(state);
+                foreach (var state in placed)
+                    if (state.Loaded) UpdateEnemy(state);
             }
+            foreach (var room in authoredEnemies)
+            {
+                if (room.Key) continue;
+                unloadedScenes.Add(room.Key);
+                foreach (var state in room.Value)
+                {
+                    actors.Remove(state.Actor);
+                    EnemyState current;
+                    if (enemies.TryGetValue(state.Id, out current) && ReferenceEquals(current, state)) enemies.Remove(state.Id);
+                }
+            }
+            foreach (var root in unloadedScenes) authoredEnemies.Remove(root);
+            unloadedScenes.Clear();
+        }
+
+        private void UpdateEnemy(EnemyState state)
+        {
+            bool localInRange = CanSimulate(state);
+            float published;
+            bool peerPublishing = remotePublications.TryGetValue(state.Id, out published) &&
+                Time.realtimeSinceStartup - published < ReplicaLease;
+            state.IsReplica = peerPublishing && WantsReplica(state, localInRange);
+            if (state.IsReplica || !localInRange) return;
+            if (state.Actor && !state.Scaled && state.Actor.DamageReciever && peer != null && peer.Active && !state.Dead)
+            {
+                float scale = coop.Difficulty == CoopDifficulty.Casual ? 1f : coop.Difficulty == CoopDifficulty.Hardcore ? 1.65f : 1.28f;
+                state.Actor.DamageReciever.MaxHealth *= scale;
+                state.Actor.DamageReciever.Health *= scale;
+                state.Scaled = true;
+            }
+            visible.Add(state);
+        }
+
+        private bool CanSimulate(EnemyState state)
+        {
+            return local && !local.IsSuspended && state.Loaded && (state.Position - local.Position).sqrMagnitude < 3600f &&
+                (state.Actor && (state.Actor.gameObject.activeInHierarchy || state.Dead) && state.Actor.IsOnScreen() ||
+                 state.Spawn && state.Dead && state.Spawn.IsOnScreen);
+        }
+
+        private bool WantsReplica(EnemyState state, bool canSimulate)
+        {
+            // Let the peer finish a simulation it already owns when the host enters its camera range.
+            float now = Time.realtimeSinceStartup;
+            bool guestOwnsFight = now - state.LastPublished >= ReplicaLease ||
+                state.IsReplica && now - state.LastRemote < ReplicaLease;
+            return peer != null && peer.Active && (!host || !canSimulate || guestOwnsFight) &&
+                (CoopActions.Position(peer) - state.Position).sqrMagnitude < 3600f;
         }
 
         public void Write(BinaryWriter writer, float now)
@@ -238,6 +317,7 @@ namespace OriCoop
             {
                 var state = visible[(rotation + i) % visible.Count];
                 WriteEnemy(writer, state);
+                state.LastPublished = now;
             }
             if (visible.Count > 0) rotation = (rotation + count) % visible.Count;
             writer.Write((byte)outgoing.Count);
@@ -245,6 +325,7 @@ namespace OriCoop
             {
                 writer.Write(hit.Sequence);
                 writer.Write(hit.Target.ToByteArray());
+                writer.Write(hit.Life.ToByteArray());
                 writer.Write((byte)hit.Type);
                 writer.Write(hit.Expiry >= now ? hit.Damage : 0f);
                 writer.Write(hit.Force.x);
@@ -255,7 +336,7 @@ namespace OriCoop
         private static void WriteEnemy(BinaryWriter writer, EnemyState state)
         {
             Enemy actor = state.Actor;
-            bool dead = state.Spawn.EntityIsDead || !actor || !actor.DamageReciever || actor.DamageReciever.NoHealthLeft;
+            bool dead = state.Dead || !actor || !actor.DamageReciever || actor.DamageReciever.NoHealthLeft;
             Guid animationId = Guid.Empty;
             float time = 0f;
             bool facing = false;
@@ -269,8 +350,9 @@ namespace OriCoop
                 }
                 facing = actor.SpriteMirror && actor.FaceLeft;
             }
-            Vector3 position = actor ? actor.Position : state.Spawn.Position;
+            Vector3 position = actor ? actor.Position : state.Position;
             writer.Write(state.Id.ToByteArray());
+            writer.Write(state.Life.ToByteArray());
             writer.Write((byte)((dead ? 1 : 0) | (facing ? 2 : 0)));
             writer.Write(position.x); writer.Write(position.y); writer.Write(position.z);
             writer.Write(dead ? 0f : actor.DamageReciever.Health);
@@ -286,21 +368,24 @@ namespace OriCoop
             int ack = reader.ReadInt32();
             if (ackSender == senderId && ack >= 0 && ack <= hitSequence) outgoing.RemoveAll(hit => hit.Sequence <= ack);
             bool newSender = sender != remoteSender;
-            if (newSender) { remoteSender = sender; seenHit = 0; }
+            if (newSender) { remoteSender = sender; seenHit = 0; remotePublications.Clear(); }
             int count = reader.ReadByte();
             if (count > FrameLimit) throw new InvalidDataException("Too many enemy snapshots");
             for (int i = 0; i < count; i++)
             {
-                var frame = new EnemyFrame { Id = new Guid(reader.ReadBytes(16)), Flags = reader.ReadByte(),
+                var frame = new EnemyFrame { Id = new Guid(reader.ReadBytes(16)), Life = new Guid(reader.ReadBytes(16)), Flags = reader.ReadByte(),
                     Position = new Vector3(ReadFinite(reader), ReadFinite(reader), ReadFinite(reader)),
                     Health = ReadFinite(reader), MaxHealth = ReadFinite(reader), Animation = new Guid(reader.ReadBytes(16)), AnimationTime = ReadFinite(reader) };
+                if (remotePublications.Count >= 512) remotePublications.Clear();
+                remotePublications[frame.Id] = Time.realtimeSinceStartup;
                 ApplyEnemy(frame);
             }
             int hits = reader.ReadByte();
             if (hits > HitLimit) throw new InvalidDataException("Too many attack requests");
             for (int i = 0; i < hits; i++)
             {
-                var hit = new Hit { Sequence = reader.ReadInt32(), Target = new Guid(reader.ReadBytes(16)), Type = (DamageType)reader.ReadByte(),
+                var hit = new Hit { Sequence = reader.ReadInt32(), Target = new Guid(reader.ReadBytes(16)),
+                    Life = new Guid(reader.ReadBytes(16)), Type = (DamageType)reader.ReadByte(),
                     Damage = ReadFinite(reader), Force = new Vector2(ReadFinite(reader), ReadFinite(reader)) };
                 if (newSender && i == 0 && hit.Sequence > 0) seenHit = hit.Sequence - 1;
                 if (hit.Sequence <= seenHit) continue;
@@ -321,8 +406,8 @@ namespace OriCoop
         {
             EnemyState state;
             if (!local || peer == null || !peer.Active || hit.Damage <= 0 ||
-                !enemies.TryGetValue(hit.Target, out state) || state.IsReplica || !state.Actor || !state.Actor.DamageReciever ||
-                state.Actor.DamageReciever.NoHealthLeft || state.Scene != peer.Scene ||
+                !enemies.TryGetValue(hit.Target, out state) || state.Life != hit.Life || state.IsReplica || !state.Actor || !state.Actor.DamageReciever ||
+                state.Actor.DamageReciever.NoHealthLeft || !CanSimulate(state) ||
                 (state.Actor.Position - CoopActions.Position(peer)).sqrMagnitude > 1600f) return;
             float scale = Time.realtimeSinceStartup - lastLocalAttack < 0.45f ? 1.18f : 1f;
             var damage = new Damage(Mathf.Clamp(hit.Damage, 0f, 128f) * scale, Vector2.ClampMagnitude(hit.Force, 120f),
@@ -335,24 +420,45 @@ namespace OriCoop
         private void ApplyEnemy(EnemyFrame frame)
         {
             EnemyState state;
-            if (!local || !enemies.TryGetValue(frame.Id, out state) || !state.IsReplica || !state.Actor || !state.Actor.DamageReciever) return;
-            var actor = state.Actor;
+            if (!local || !enemies.TryGetValue(frame.Id, out state) || !state.Loaded || !WantsReplica(state, CanSimulate(state))) return;
+            if (!state.Spawn && !state.Dead && !state.Actor.gameObject.activeInHierarchy) return;
+            state.LastRemote = Time.realtimeSinceStartup;
+            state.IsReplica = true;
             if ((frame.Flags & 1) != 0)
             {
-                actor.DamageReciever.Health = 0f;
-                actor.gameObject.SetActive(false);
-                state.Hidden = true;
+                state.Life = frame.Life;
+                if (state.Dead) return;
+                // Preserve native encounter counters without running the enemy's loot/death action again.
+                var hit = new Damage(0f, Vector2.zero, frame.Position, DamageType.SpiritFlame, local.gameObject);
+                var actorToRemove = state.Actor;
+                if (state.Spawn)
+                {
+                    state.Spawn.OnDeath(hit);
+                    if (!ReferenceEquals(actorToRemove, null)) actors.Remove(actorToRemove);
+                    state.Actor = null;
+                }
+                else if (actorToRemove && actorToRemove.DamageReciever)
+                {
+                    actorToRemove.DamageReciever.Health = 0f;
+                    actorToRemove.DamageReciever.OnDeathEvent.Call(hit);
+                    actorToRemove.DamageReciever.UpdateActive();
+                }
                 return;
             }
-            if (state.Hidden)
-            {
-                actor.gameObject.SetActive(true);
-                state.Hidden = false;
-            }
             if (frame.MaxHealth <= 0f || frame.Health <= 0f || frame.Health > frame.MaxHealth) return;
+            bool wasDead = state.Dead;
+            if (state.Spawn && wasDead)
+            {
+                state.Spawn.PerformRespawn();
+                state.Spawn.Spawn();
+            }
+            state.Life = frame.Life;
+            var actor = state.Actor;
+            if (!actor || !actor.DamageReciever) return;
             state.Scaled = true;
             actor.DamageReciever.MaxHealth = frame.MaxHealth;
             actor.DamageReciever.Health = frame.Health;
+            if (!state.Spawn && wasDead) actor.DamageReciever.UpdateActive();
             actor.Position = (frame.Position - actor.Position).sqrMagnitude > 64f ? frame.Position : Vector3.Lerp(actor.Position, frame.Position, 0.6f);
             if (!actor.Animation || !actor.SpriteAnimator || !actor.SpriteMirror) return;
             actor.FaceLeft = (frame.Flags & 2) != 0;

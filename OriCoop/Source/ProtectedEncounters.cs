@@ -66,6 +66,12 @@ namespace OriCoop
         private bool travelPending;
         private string gatherNotice;
         private bool incomingGather;
+        private bool rewardNearby;
+        private float nextRewardScan;
+        private Vector3 invitePosition;
+        private RuntimeSceneMetaData rewardOrigin;
+        private Vector3 returnPosition;
+        private SharedCampaign world;
 
         public ProtectedEncounters(bool hosting, Harmony harmony, ConfigFile config, Action<string> log)
         {
@@ -89,6 +95,7 @@ namespace OriCoop
 
         public SeinCharacter SpectatorActor { get { return spectator; } }
         public bool Running { get { return active != null; } }
+        internal void AttachWorld(SharedCampaign campaign) { world = campaign; }
 
         public string Status
         {
@@ -103,8 +110,20 @@ namespace OriCoop
         }
 
         public bool EntrancePrompt { get { return pending != null && active == null && local.Round == Guid.Empty; } }
-        public bool InvitePrompt { get { return incomingGather || travelPending; } }
+        public bool InvitePrompt { get { return incomingGather || travelPending || rewardNearby || rewardOrigin != null ||
+            local.RewardGather && local.Gather != Guid.Empty; } }
         public string GatherHint { get { return gather.Hint; } }
+        public string GatherTitle
+        {
+            get
+            {
+                if (travelPending) return "Co-op travel";
+                if (rewardOrigin != null) return "Reward visit";
+                if (incomingGather) return peer.RewardGather ? "Shared reward invitation" : "Your teammate is waiting";
+                if (EntrancePrompt) return "Both players needed";
+                return "Shared reward nearby";
+            }
+        }
 
         public string GatherDetail
         {
@@ -112,8 +131,10 @@ namespace OriCoop
             {
                 if (travelPending) return "Traveling to your teammate";
                 if (Time.realtimeSinceStartup < gatherNoticeUntil) return gatherNotice;
-                if (incomingGather) return "Travel to your teammate's entrance";
-                if (Time.realtimeSinceStartup < inviteUntil) return "Invite sent. Waiting for your teammate.";
+                if (rewardOrigin != null) return "Return to your previous location";
+                if (incomingGather) return peer.RewardGather ? "Join your teammate for the reward" : "Travel to your teammate's entrance";
+                if (local.Gather != Guid.Empty) return "Invite sent. Waiting for your teammate.";
+                if (rewardNearby && pending == null) return "Invite your teammate to share this reward";
                 return "Invite your teammate to travel here";
             }
         }
@@ -475,23 +496,43 @@ namespace OriCoop
         {
             bool waiting = local.Round == Guid.Empty && active == null && !restoring && !travelPending;
             bool grounded = CanGather(actor);
-            if (!waiting || !fresh || pending == null || now >= inviteUntil || !grounded)
+            if (!InGame() && GameStateMachine.Instance && GameStateMachine.Instance.CurrentState != GameStateMachine.State.Game)
+                rewardOrigin = null;
+            if (!waiting || !grounded || !fresh || pending != null || rewardOrigin != null)
+                rewardNearby = false;
+            else if (now >= nextRewardScan)
+            {
+                nextRewardScan = now + 0.35f;
+                rewardNearby = world != null && world.HasNearbyReward(actor);
+            }
+
+            if (!waiting || !fresh || now >= inviteUntil || !grounded ||
+                (local.RewardGather ? pending != null || (actor.Position - invitePosition).sqrMagnitude > 36f : pending == null))
                 local.Gather = Guid.Empty;
 
-            incomingGather = waiting && fresh && peer.Ready != Guid.Empty && peer.Ready != local.Ready &&
-                peer.Gather != Guid.Empty && acceptedGather != peer.Gather && frame != null && frame.Active;
-            if (!waiting || !fresh || !grounded || !gather.Pressed()) return;
+            incomingGather = waiting && fresh && rewardOrigin == null && peer.Gather != Guid.Empty &&
+                acceptedGather != peer.Gather && frame != null && frame.Active &&
+                (peer.RewardGather ? pending == null : peer.Ready != Guid.Empty && peer.Ready != local.Ready);
+            if (!waiting || !grounded || !gather.Pressed()) return;
+            if (rewardOrigin != null)
+            {
+                ReturnFromReward();
+                return;
+            }
+            if (!fresh) return;
             if (incomingGather)
             {
                 acceptedGather = peer.Gather;
-                StartTravel(actor, frame);
+                StartTravel(actor, frame, peer.RewardGather);
                 return;
             }
-            if (pending != null && peer.Ready != local.Ready && local.Gather == Guid.Empty)
+            if ((pending != null && peer.Ready != local.Ready || rewardNearby) && local.Gather == Guid.Empty)
             {
                 local.Gather = Guid.NewGuid();
+                local.RewardGather = pending == null;
+                invitePosition = actor.Position;
                 inviteUntil = now + 16f;
-                log("Protected encounter: sent entrance invite");
+                log(local.RewardGather ? "Co-op reward: sent invite" : "Protected encounter: sent entrance invite");
             }
         }
 
@@ -501,7 +542,7 @@ namespace OriCoop
                 (!actor.Abilities.Carry || actor.Abilities.Carry.CurrentCarryable == null) && !WaterZone.PositionInWater(actor.Position);
         }
 
-        private void StartTravel(SeinCharacter actor, PlayerFrame frame)
+        private void StartTravel(SeinCharacter actor, PlayerFrame frame, bool reward)
         {
             if (!Scenes.Manager || !GoToSceneController.Instance) return;
             Vector3 destination = CoopActions.Position(frame);
@@ -529,8 +570,31 @@ namespace OriCoop
                     });
                     return;
                 }
+                if (reward)
+                {
+                    rewardOrigin = originScene;
+                    returnPosition = origin;
+                    incomingGather = false;
+                    log("Co-op reward: arrived and saved return location");
+                }
+                else log("Protected encounter: arrived at teammate entrance");
                 travelPending = false;
-                log("Protected encounter: arrived at teammate entrance");
+            });
+        }
+
+        private void ReturnFromReward()
+        {
+            if (!GoToSceneController.Instance || !rewardOrigin.CanBeLoaded || !rewardOrigin.IsInsideSceneBounds(returnPosition))
+            {
+                AnnounceGather("This return location is unavailable");
+                return;
+            }
+            travelPending = true;
+            TravelTo(rewardOrigin, returnPosition, () =>
+            {
+                rewardOrigin = null;
+                travelPending = false;
+                log("Co-op reward: returned to previous location");
             });
         }
 

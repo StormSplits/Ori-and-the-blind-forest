@@ -9,7 +9,7 @@ namespace OriCoop
     {
         Keystone = 1, MapFragment, HealthCell, EnergyCell, Experience, SkillPoint,
         KeystoneDoor, MapAltar, CoreAbility, StoryFlag, MapFace, SpiritWell, Lever, Destructible, EnergyDoor,
-        TimedPuzzle, WellChallenge, SharedCheckpoint
+        TimedPuzzle, WellChallenge, SharedCheckpoint, EncounterClear, Achievement, SkillUpgrade
     }
 
     internal struct WorldChange
@@ -43,9 +43,12 @@ namespace OriCoop
                         return Value >= 0 && Value <= 2;
                     case WorldKind.EnergyDoor:
                         return (Value & 3) >= 1 && (Value & 3) <= 2 && (Value >> 2) >= 1 && (Value >> 2) <= 16;
+                    case WorldKind.EncounterClear:
+                        return Value == 1 || Value == 2;
                     case WorldKind.MapFragment: case WorldKind.SkillPoint: case WorldKind.MapAltar:
                     case WorldKind.CoreAbility: case WorldKind.MapFace: case WorldKind.SpiritWell:
                     case WorldKind.Destructible: case WorldKind.TimedPuzzle: case WorldKind.WellChallenge: case WorldKind.SharedCheckpoint:
+                    case WorldKind.Achievement: case WorldKind.SkillUpgrade:
                         return Value == 1;
                     default:
                         return false;

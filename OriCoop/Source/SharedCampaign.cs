@@ -13,7 +13,7 @@ namespace OriCoop
     internal sealed class SharedCampaign
     {
         private const uint SaveTrailer = 0x3253434f;
-        private static readonly AbilityType[] CoreAbilities =
+        internal static readonly AbilityType[] CoreAbilities =
         {
             AbilityType.SpiritFlame, AbilityType.WallJump, AbilityType.ChargeFlame, AbilityType.DoubleJump,
             AbilityType.Bash, AbilityType.Stomp, AbilityType.Glide, AbilityType.Climb, AbilityType.ChargeJump,
@@ -24,6 +24,7 @@ namespace OriCoop
         private static readonly FieldInfo PuzzleSolved = AccessTools.Field(typeof(TimedDoor), "m_isSolved");
         private static SharedCampaign instance;
         private readonly WorldReplication replication;
+        private readonly SharedProgress progress;
         private readonly int role;
         private readonly Dictionary<Guid, PickupBase> pickupTouches = new Dictionary<Guid, PickupBase>();
         private readonly Dictionary<PickupBase, Guid> spawnIds = new Dictionary<PickupBase, Guid>();
@@ -38,12 +39,16 @@ namespace OriCoop
         public WorldJournal Journal { get { return replication.Journal; } }
         public int HostRevision { get { return replication.HostRevision; } }
         public bool CompleteWellChallenge(Guid well) { return role == 1 && replication.Propose(new WorldChange(WorldKind.WellChallenge, well, 1)); }
+        internal bool Commit(WorldKind kind, Guid entity, int value = 1) { return replication.Propose(new WorldChange(kind, entity, value)); }
+        internal void IdentifyDrop(ExpOrbPickup pickup, Guid id) { spawnIds[pickup] = id; }
+        internal void ForgetDrop(PickupBase pickup) { spawnIds.Remove(pickup); }
 
         public SharedCampaign(bool hosting, string profile, Harmony harmony)
         {
             instance = this;
             role = hosting ? 1 : 2;
             replication = new WorldReplication(hosting, profile);
+            progress = new SharedProgress(this, hosting, harmony);
             Patch(harmony, typeof(SeinPickupProcessor), "OnCollectKeystonePickup", "CollectPickup");
             Patch(harmony, typeof(SeinPickupProcessor), "OnCollectMapStonePickup", "CollectPickup");
             Patch(harmony, typeof(SeinPickupProcessor), "OnCollectMaxEnergyContainerPickup", "CollectPickup");
@@ -167,14 +172,14 @@ namespace OriCoop
                 postfix == null ? null : new HarmonyMethod(typeof(SharedCampaign), postfix));
         }
 
-        private static bool InCampaign()
+        internal static bool InCampaign()
         {
             return instance != null && GameStateMachine.Instance &&
                 GameStateMachine.Instance.CurrentState == GameStateMachine.State.Game && Characters.Sein &&
                 GameController.Instance && !GameController.Instance.IsLoadingGame && SaveSlotsManager.CurrentSlotIndex == 0;
         }
 
-        private static Guid Entity(GuidOwner owner)
+        internal static Guid Entity(GuidOwner owner)
         {
             return owner && owner.IsGuidInitialized() ? new Guid(owner.MoonGuid.ToByteArray()) : Guid.Empty;
         }
@@ -190,7 +195,7 @@ namespace OriCoop
             }
         }
 
-        private static Guid IndexedId(int domain, int index, int subIndex = 0)
+        internal static Guid IndexedId(int domain, int index, int subIndex = 0)
         {
             return new Guid(domain, 0x4158, 0x434f, (byte)index,
                 (byte)(index >> 8), (byte)(index >> 16), (byte)(index >> 24),
@@ -226,6 +231,25 @@ namespace OriCoop
             var experience = pickup as ExpOrbPickup;
             if (experience) return new WorldChange(WorldKind.Experience, id, experience.Amount);
             return default(WorldChange);
+        }
+
+        internal bool HasNearbyReward(SeinCharacter player)
+        {
+            if (!player || !Scenes.Manager || !player.PlayerAbilities) return false;
+            Vector3 position = player.Position;
+            var root = Scenes.Manager.FindLoadedSceneRootFromPosition(position);
+            if (!root) return false;
+            foreach (var pedestal in root.GetComponentsInChildren<GetAbilityPedestal>())
+                if ((pedestal.transform.position - position).sqrMagnitude <= 81f &&
+                    pedestal.CurrentState != GetAbilityPedestal.States.Completed && !player.PlayerAbilities.HasAbility(pedestal.Ability))
+                    return true;
+            foreach (var pickup in root.GetComponentsInChildren<PickupBase>())
+            {
+                if (pickup.IsCollected || (pickup.transform.position - position).sqrMagnitude > 81f) continue;
+                var change = PickupChange(pickup);
+                if (change.Valid && !Journal.Satisfies(change)) return true;
+            }
+            return false;
         }
 
         private static bool CollectPickup(PickupBase __0)
@@ -398,7 +422,11 @@ namespace OriCoop
 
         private static void AfterRestore()
         {
-            if (instance != null) instance.appliedRevision = instance.checkpointRevision;
+            if (instance != null)
+            {
+                instance.appliedRevision = instance.checkpointRevision;
+                instance.progress.Restored();
+            }
         }
 
         private static void ResetCampaign()
@@ -412,6 +440,7 @@ namespace OriCoop
             instance.appliedRevision = 0;
             instance.checkpointRevision = 0;
             instance.nextDiscovery = 0;
+            instance.progress.Reset();
         }
 
         private static void ReadSaveTrailer(BinaryReader __0, bool __result)
@@ -443,11 +472,17 @@ namespace OriCoop
         {
             if (!local || !InCampaign()) return;
             Apply(local);
+            progress.Update(local, now);
             if (now < nextDiscovery) return;
             nextDiscovery = now + 0.25f;
+            int collected;
             foreach (var ability in CoreAbilities)
                 if (local.PlayerAbilities.HasAbility(ability))
                     replication.Propose(new WorldChange(WorldKind.CoreAbility, IndexedId(1, (int)ability), 1));
+                else if (ability == AbilityType.SpiritFlame && Characters.Ori &&
+                    Journal.TryGet(WorldKind.CoreAbility, IndexedId(1, (int)ability), out collected))
+                    local.PlayerAbilities.SetAbility(ability, true);
+            progress.PublishExistingUpgrades(local);
             if (!GameWorld.Instance || !local.IsOnGround && local.IsSuspended) return;
             var areas = GameWorld.Instance.RuntimeAreas;
             for (int index = 0; index < areas.Count; index++)
@@ -512,8 +547,12 @@ namespace OriCoop
                             break;
                         case WorldKind.CoreAbility:
                             foreach (var ability in CoreAbilities)
-                                if (change.Entity == IndexedId(1, (int)ability) && !local.PlayerAbilities.HasAbility(ability))
+                                if (change.Entity == IndexedId(1, (int)ability) && !local.PlayerAbilities.HasAbility(ability) &&
+                                    (ability != AbilityType.SpiritFlame || Characters.Ori))
                                     local.PlayerAbilities.SetAbility(ability, true);
+                            break;
+                        case WorldKind.SkillUpgrade:
+                            progress.ApplyUpgrade(local, change.Entity);
                             break;
                     }
                     appliedRevision++;
@@ -603,7 +642,7 @@ namespace OriCoop
         public byte[] Receive(byte[] payload) { return replication.Receive(payload, ValidateProposal); }
         public void ResetLink() { replication.ResetLink(); }
 
-        private static bool ValidateProposal(WorldChange change)
+        private bool ValidateProposal(WorldChange change)
         {
             if (change.Kind == WorldKind.CoreAbility)
             {
@@ -617,6 +656,8 @@ namespace OriCoop
                     if (IsStoryMilestone(state) && change.Entity == IndexedId(2, (int)state)) return true;
                 return false;
             }
+            if (change.Kind == WorldKind.Achievement) return progress.KnowsAchievement(change.Entity);
+            if (change.Kind == WorldKind.SkillUpgrade) return SharedProgress.KnowsUpgrade(change.Entity);
             return change.Kind != WorldKind.WellChallenge && (change.Kind != WorldKind.EnergyDoor || (change.Value & 3) == 2);
         }
     }

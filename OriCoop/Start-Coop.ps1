@@ -5,6 +5,7 @@ param(
     [ValidateRange(1, 65535)][int]$Port = 38729,
     [Security.SecureString]$SessionKey,
     [switch]$Windowed,
+    [switch]$OpenGL,
     [switch]$FromLauncher
 )
 
@@ -55,6 +56,7 @@ $startup.WorkingDirectory = $game
 $startup.UseShellExecute = $false
 $startup.Arguments = '--doorstop-enabled true --doorstop-target-assembly "' + $preloader + '" -logFile "' + $logPath + '"'
 if ($Windowed) { $startup.Arguments += ' -screen-fullscreen 0 -screen-width 960 -screen-height 540' }
+if ($OpenGL) { $startup.Arguments += ' -force-opengl' }
 $startup.EnvironmentVariables['LocalAppData'] = $localData
 $startup.EnvironmentVariables['ORICOOP_MODE'] = $Mode
 $startup.EnvironmentVariables['ORICOOP_PROFILE'] = $profileRoot
