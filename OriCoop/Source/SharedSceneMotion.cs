@@ -65,6 +65,20 @@ namespace OriCoop
                 postfix: new HarmonyMethod(typeof(SharedSceneMotion), "RegisterPlatform"));
         }
 
+        public void StartSlot()
+        {
+            localShots.Clear();
+            foreach (var shot in replicas.Values)
+                if (shot.Projectile) InstantiateUtility.Destroy(shot.Projectile.gameObject);
+            replicas.Clear();
+            replicaProjectiles.Clear();
+            spawners.Clear();
+            publishing.Clear();
+            nextIndex = 0;
+            local = null;
+            peer = null;
+        }
+
         private static void SpawnerAwake(ProjectileSpawner __instance)
         {
             if (instance != null) instance.registered.Add(__instance);

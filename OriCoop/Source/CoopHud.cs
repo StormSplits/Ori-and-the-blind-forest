@@ -38,11 +38,12 @@ namespace OriCoop
         }
 
         public void Draw(SeinCharacter local, PlayerFrame remote, bool connected, string status, SharedCampaign world,
-            CoopActions coop, ProtectedEncounters encounters)
+            CoopActions coop, ProtectedEncounters encounters, CoopLobby lobby)
         {
             string encounter = encounters.Status;
             bool prompt = encounters.EntrancePrompt || encounters.InvitePrompt;
-            if ((!local && encounter == null && !prompt) || Event.current.type != EventType.Repaint) return;
+            string sessionNotice = lobby.PauseNotice ?? lobby.TitleNotice;
+            if ((!local && encounter == null && !prompt && sessionNotice == null) || Event.current.type != EventType.Repaint) return;
             if (title == null)
             {
                 title = Style(16, FontStyle.Bold, new Color(0.92f, 0.97f, 1f), TextAnchor.MiddleLeft);
@@ -58,10 +59,22 @@ namespace OriCoop
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
             try
             {
-                if (hudEnabled.Value) DrawTeammate(Screen.width / scale, local, remote, connected, status, world, coop, encounter);
-                if (prompt) DrawEntrance(Screen.width / scale, Screen.height / scale, encounters, connected);
+                if (sessionNotice != null) DrawSessionNotice(Screen.width / scale, Screen.height / scale, sessionNotice, lobby.PauseNotice != null);
+                else
+                {
+                    if (hudEnabled.Value) DrawTeammate(Screen.width / scale, local, remote, connected, status, world, coop, encounter);
+                    if (prompt) DrawEntrance(Screen.width / scale, Screen.height / scale, encounters, connected);
+                }
             }
             finally { GUI.matrix = previous; }
+        }
+
+        private void DrawSessionNotice(float width, float height, string message, bool gamePaused)
+        {
+            float panelWidth = Mathf.Min(490f, width - 32f);
+            var rect = new Rect((width - panelWidth) / 2f, gamePaused ? 26f : height - 85f, panelWidth, 48f);
+            Panel(rect, gamePaused ? Gold : teammateColor);
+            GUI.Label(new Rect(rect.x + 10, rect.y, rect.width - 20, rect.height), message, gamePaused ? centerTitle : centerDetail);
         }
 
         private void DrawTeammate(float screen, SeinCharacter local, PlayerFrame remote, bool connected, string status,
@@ -90,7 +103,7 @@ namespace OriCoop
             string progress = "Keys " + world.Journal.Keystones + "  ·  Map stones " + world.Journal.MapFragments;
             if (GameWorld.Instance) progress += "  ·  " + GameWorld.Instance.CompletionPercentage + "%";
             GUI.Label(new Rect(x + 15, footer + 3, 223, 19), progress, detail);
-            string state = present && encounter != null ? encounter : coop.NoticeUntil > Time.realtimeSinceStartup ?
+            string state = present && encounter != null ? encounter : coop.NoticeUntil > CoopClock.Now ?
                 coop.Notice : coop.Loadout + "  ·  " + coop.Difficulty;
             GUI.Label(new Rect(x + 15, footer + 20, 223, 19), state, detail);
         }

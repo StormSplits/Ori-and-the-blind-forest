@@ -10,6 +10,7 @@ namespace OriCoop
 {
     internal sealed class PlayerFrame
     {
+        public LobbyState Lobby;
         public bool Active;
         public Guid Scene, Sprite;
         public float X, Y, Z, Vx, Vy, OffsetX, OffsetY, OffsetZ;
@@ -21,6 +22,7 @@ namespace OriCoop
 
         internal void Write(BinaryWriter writer)
         {
+            Lobby.Write(writer);
             writer.Write(Active);
             if (!Active) return;
             writer.Write(Scene.ToByteArray());
@@ -41,6 +43,7 @@ namespace OriCoop
         internal static PlayerFrame Read(BinaryReader reader)
         {
             var frame = new PlayerFrame();
+            frame.Lobby = LobbyState.Read(reader);
             frame.Active = reader.ReadBoolean();
             if (!frame.Active) return frame;
             frame.Scene = new Guid(reader.ReadBytes(16));
@@ -65,6 +68,13 @@ namespace OriCoop
             return frame;
         }
 
+        internal PlayerFrame WithLobby(LobbyState lobby)
+        {
+            var copy = (PlayerFrame)MemberwiseClone();
+            copy.Lobby = lobby;
+            return copy;
+        }
+
         private static float ReadFloat(BinaryReader reader)
         {
             float value = reader.ReadSingle();
@@ -76,7 +86,7 @@ namespace OriCoop
 
     internal sealed class PeerSession : IDisposable
     {
-        private const uint Protocol = 0x3543524F;
+        private const uint Protocol = 0x3643524F;
         internal const int MaxPayload = 8192;
         private sealed class Packet
         {

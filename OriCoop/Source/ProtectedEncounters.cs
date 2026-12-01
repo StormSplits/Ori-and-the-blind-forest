@@ -49,9 +49,9 @@ namespace OriCoop
         private readonly bool host;
         private readonly Action<string> log;
         private readonly CoopBinding gather;
-        private readonly EncounterRound coordinator = new EncounterRound();
+        private EncounterRound coordinator = new EncounterRound();
         private readonly HashSet<ActionSequence> finishes = new HashSet<ActionSequence>();
-        private readonly Guid processId = Guid.NewGuid();
+        private Guid processId = Guid.NewGuid();
         private Guid peerProcess;
         private EncounterReport peer, local;
         private EncounterDecision decision;
@@ -95,6 +95,13 @@ namespace OriCoop
 
         public SeinCharacter SpectatorActor { get { return spectator; } }
         public bool Running { get { return active != null; } }
+        public bool CanSaveOnExit(SeinCharacter actor)
+        {
+            return !Running && pending == null && !spectator && !restoring && !travelPending && rewardOrigin == null &&
+                actor && actor.IsOnGround && actor.Controller.CanMove && actor.Mortality.Health.Amount > 0 &&
+                (!actor.Abilities.Carry || actor.Abilities.Carry.CurrentCarryable == null) &&
+                !WaterZone.PositionInWater(actor.Position) && !InNoSoulLinkZone(actor.Position);
+        }
         internal void AttachWorld(SharedCampaign campaign) { world = campaign; }
 
         public string Status
@@ -130,7 +137,7 @@ namespace OriCoop
             get
             {
                 if (travelPending) return "Traveling to your teammate";
-                if (Time.realtimeSinceStartup < gatherNoticeUntil) return gatherNotice;
+                if (CoopClock.Now < gatherNoticeUntil) return gatherNotice;
                 if (rewardOrigin != null) return "Return to your previous location";
                 if (incomingGather) return peer.RewardGather ? "Join your teammate for the reward" : "Travel to your teammate's entrance";
                 if (local.Gather != Guid.Empty) return "Invite sent. Waiting for your teammate.";
@@ -149,7 +156,7 @@ namespace OriCoop
         private static bool InGame()
         {
             return GameStateMachine.Instance && GameStateMachine.Instance.CurrentState == GameStateMachine.State.Game &&
-                GameController.Instance && !GameController.Instance.IsLoadingGame && SaveSlotsManager.CurrentSlotIndex == 0;
+                GameController.Instance && !GameController.Instance.IsLoadingGame && SharedCampaign.IsSelectedSlot();
         }
 
         private static bool OnTrigger(Trigger __instance, bool __0)
@@ -333,7 +340,7 @@ namespace OriCoop
         {
             var encounters = instance;
             if (encounters.active == null || encounters.local.Player != EncounterPlayer.Playing ||
-                !SaveSlotsManager.Instance || SaveSlotsManager.CurrentSlotIndex != 0 ||
+                !SharedCampaign.IsSelectedSlot() ||
                 !SaveSlotsManager.CurrentSaveSlot.Completed) return;
             var root = SceneRoot.FindFromTransform(__instance.transform);
             if (root && root.MetaData != null && root.MetaData.SceneName == "theSacrifice")
@@ -610,7 +617,7 @@ namespace OriCoop
         private void AnnounceGather(string message)
         {
             gatherNotice = message;
-            gatherNoticeUntil = Time.realtimeSinceStartup + 4f;
+            gatherNoticeUntil = CoopClock.Now + 4f;
         }
 
         private void MatchAuthoredStart(SeinCharacter actor, Guid scene)
@@ -727,7 +734,7 @@ namespace OriCoop
 
         private static void MarkStoryComplete()
         {
-            if (!SaveSlotsManager.Instance || SaveSlotsManager.CurrentSlotIndex != 0 || !GameController.Instance) return;
+            if (!SharedCampaign.IsSelectedSlot() || !GameController.Instance) return;
             var slot = SaveSlotsManager.CurrentSaveSlot;
             slot.Completed = true;
             slot.CompletedWithEverything = GameWorld.Instance && GameWorld.Instance.HasCompletedEverything();
@@ -759,6 +766,20 @@ namespace OriCoop
         {
             LeaveSpectator(false);
             instance = null;
+        }
+
+        public void StartSlot()
+        {
+            LeaveSpectator(false);
+            Finish();
+            processId = Guid.NewGuid();
+            coordinator = new EncounterRound();
+            peerProcess = acceptedGather = Guid.Empty;
+            peer = local = new EncounterReport();
+            decision = new EncounterDecision();
+            peerAt = returnDeadline = inviteUntil = gatherNoticeUntil = nextRewardScan = 0;
+            incomingGather = travelPending = rewardNearby = heldInput = false;
+            rewardOrigin = null;
         }
     }
 }

@@ -47,7 +47,7 @@ namespace OriCoop
         private const float ReplicaLease = 0.8f;
         private static SharedCombat instance;
         private readonly bool host;
-        private readonly Guid senderId = Guid.NewGuid();
+        private Guid senderId = Guid.NewGuid();
         private readonly CoopActions coop;
         private readonly Dictionary<Guid, EnemyState> enemies = new Dictionary<Guid, EnemyState>();
         private readonly Dictionary<Entity, EnemyState> actors = new Dictionary<Entity, EnemyState>();
@@ -71,6 +71,22 @@ namespace OriCoop
             if (enemy && actors.TryGetValue(enemy, out state)) { id = state.Id; return true; }
             id = Guid.Empty;
             return false;
+        }
+
+        public void StartSlot()
+        {
+            senderId = Guid.NewGuid();
+            remoteSender = Guid.Empty;
+            enemies.Clear();
+            actors.Clear();
+            authoredEnemies.Clear();
+            visible.Clear();
+            outgoing.Clear();
+            remotePublications.Clear();
+            hitSequence = seenHit = rotation = 0;
+            lastLocalAttack = 0;
+            local = null;
+            peer = null;
         }
 
         public SharedCombat(bool hosting, CoopActions coop, Harmony harmony)
@@ -205,7 +221,7 @@ namespace OriCoop
             {
                 combat.outgoing.Add(new Hit { Target = state.Id, Life = state.Life, Sequence = ++combat.hitSequence,
                     Type = __0.Type, Damage = Mathf.Min(__0.Amount, 128f), Force = Vector2.ClampMagnitude(__0.Force, 120f),
-                    Expiry = Time.realtimeSinceStartup + 1.5f });
+                    Expiry = CoopClock.Now + 1.5f });
             }
             return false;
         }
@@ -220,7 +236,7 @@ namespace OriCoop
                 foreach (var state in enemies.Values) state.IsReplica = false;
                 return;
             }
-            if (Core.Input.SpiritFlame.OnPressed) lastLocalAttack = Time.realtimeSinceStartup;
+            if (Core.Input.SpiritFlame.OnPressed) lastLocalAttack = CoopClock.Now;
             foreach (var spawn in RespawningPlaceholder.All)
             {
                 EnemyState state;
@@ -276,7 +292,7 @@ namespace OriCoop
             bool localInRange = CanSimulate(state);
             float published;
             bool peerPublishing = remotePublications.TryGetValue(state.Id, out published) &&
-                Time.realtimeSinceStartup - published < ReplicaLease;
+                CoopClock.Now - published < ReplicaLease;
             state.IsReplica = peerPublishing && WantsReplica(state, localInRange);
             if (state.IsReplica || !localInRange) return;
             if (state.Actor && !state.Scaled && state.Actor.DamageReciever && peer != null && peer.Active && !state.Dead)
@@ -299,7 +315,7 @@ namespace OriCoop
         private bool WantsReplica(EnemyState state, bool canSimulate)
         {
             // Let the peer finish a simulation it already owns when the host enters its camera range.
-            float now = Time.realtimeSinceStartup;
+            float now = CoopClock.Now;
             bool guestOwnsFight = now - state.LastPublished >= ReplicaLease ||
                 state.IsReplica && now - state.LastRemote < ReplicaLease;
             return peer != null && peer.Active && (!host || !canSimulate || guestOwnsFight) &&
@@ -377,7 +393,7 @@ namespace OriCoop
                     Position = new Vector3(ReadFinite(reader), ReadFinite(reader), ReadFinite(reader)),
                     Health = ReadFinite(reader), MaxHealth = ReadFinite(reader), Animation = new Guid(reader.ReadBytes(16)), AnimationTime = ReadFinite(reader) };
                 if (remotePublications.Count >= 512) remotePublications.Clear();
-                remotePublications[frame.Id] = Time.realtimeSinceStartup;
+                remotePublications[frame.Id] = CoopClock.Now;
                 ApplyEnemy(frame);
             }
             int hits = reader.ReadByte();
@@ -409,7 +425,7 @@ namespace OriCoop
                 !enemies.TryGetValue(hit.Target, out state) || state.Life != hit.Life || state.IsReplica || !state.Actor || !state.Actor.DamageReciever ||
                 state.Actor.DamageReciever.NoHealthLeft || !CanSimulate(state) ||
                 (state.Actor.Position - CoopActions.Position(peer)).sqrMagnitude > 1600f) return;
-            float scale = Time.realtimeSinceStartup - lastLocalAttack < 0.45f ? 1.18f : 1f;
+            float scale = CoopClock.Now - lastLocalAttack < 0.45f ? 1.18f : 1f;
             var damage = new Damage(Mathf.Clamp(hit.Damage, 0f, 128f) * scale, Vector2.ClampMagnitude(hit.Force, 120f),
                 state.Actor.Position, hit.Type, local.gameObject);
             dispatching = true;
@@ -422,7 +438,7 @@ namespace OriCoop
             EnemyState state;
             if (!local || !enemies.TryGetValue(frame.Id, out state) || !state.Loaded || !WantsReplica(state, CanSimulate(state))) return;
             if (!state.Spawn && !state.Dead && !state.Actor.gameObject.activeInHierarchy) return;
-            state.LastRemote = Time.realtimeSinceStartup;
+            state.LastRemote = CoopClock.Now;
             state.IsReplica = true;
             if ((frame.Flags & 1) != 0)
             {
@@ -466,7 +482,7 @@ namespace OriCoop
             TextureAnimation clip;
             if (!animations.TryGetValue(frame.Animation, out clip) || !clip)
             {
-                float now = Time.realtimeSinceStartup;
+                float now = CoopClock.Now;
                 if (now >= nextAnimationScan)
                 {
                     nextAnimationScan = now + 1f;

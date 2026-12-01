@@ -6,11 +6,11 @@
 
 Ori Co-op is an unofficial two-player mod for **Ori and the Blind Forest: Definitive Edition**. It adds a Windows launcher, shared world progress, a teammate HUD, and co-op controls for two players on a LAN or Radmin VPN.
 
-**Version 0.5.0** is a co-op test build for the Windows Steam edition, build `1096284`. Each player needs a copy of the game. Use the same mod version on both PCs. The full campaign still needs a two-PC playthrough.
+**Version 0.6.0** is a co-op test build for the Windows Steam edition, build `1096284`. Each player needs a copy of the game. Use the same mod version on both PCs. The full campaign still needs a two-PC playthrough.
 
 ## Download and install
 
-1. Both players download **OriCoop-0.5.0.zip** and extract the complete `OriCoop` folder. The launcher needs the plugin and scripts beside it. [Download Ori Co-op 0.5.0](https://github.com/StormSplits/Ori-and-the-blind-forest/releases/tag/v0.5.0)
+1. Both players download **OriCoop-0.6.0.zip** and extract the complete `OriCoop` folder. The launcher needs the plugin and scripts beside it. [Download Ori Co-op 0.6.0](https://github.com/StormSplits/Ori-and-the-blind-forest/releases/tag/v0.6.0)
 2. In Steam, right-click **Ori and the Blind Forest: Definitive Edition** and choose **Manage → Browse local files**. Put the `OriCoop` folder beside `oriDE.exe`.
 3. For a fresh installation, download the official **BepInEx 5.4.23.2 Windows x86** archive. Create `OriCoop/deps` if needed and put `BepInEx_win_x86_5.4.23.2.zip` there as a ZIP. The installer checks its SHA-256 and extracts it. [Download BepInEx for Windows x86](https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.2/BepInEx_win_x86_5.4.23.2.zip)
 4. Close Ori. Open **Ori Co-op.exe** inside `OriCoop` and select **Install co-op support** or **Update co-op support** if shown. Keep `OriCoop/profiles` when upgrading. The installer stops if it detects a conflicting loader.
@@ -22,9 +22,13 @@ Launching Ori directly from Steam opens the original single-player game.
 1. Connect both PCs to the same LAN or private Radmin VPN network. [Radmin VPN help](https://www.radmin-vpn.com/help/)
 2. The host opens **Ori Co-op.exe**, selects **Host**, enters their IPv4 address from the chosen network, and clicks **Connect**. Copy the launcher’s shared session key and give it to your teammate privately.
 3. The second player selects **Join**, enters the **host's IPv4 address**, pastes the same session key, and clicks **Connect**. Both players must use the same mod version and port. The default is TCP `38729`.
-4. When the launcher says **Connected**, select **Slot 1** in both game windows. The teammate appears after the prologue when both players are controlling Ori and the teammate is in a visible area.
+4. Wait for the co-op notice on the game's title screen. The **host** opens the save slots and selects one. The guest's game automatically opens the same slot number in its own profile. A guest with an empty slot starts the prologue. The teammate appears after both players finish the prologue and enter the same visible area.
 
 Use **Connection settings** to change the profile, port, or window mode. Reuse the same host and guest profiles when resuming a world. Use a fresh guest profile when joining a different host world.
+
+Each player loads their own save and location from that slot. On a clean quit or a return to the title screen, the game also saves the current location when Ori is on safe ground. A quit during an unsafe section keeps the previous checkpoint.
+
+Opening the in-game pause menu, map, inventory, or options pauses both games. The other player sees who paused. Close the menu to resume. If both players open a menu, both close it before the world resumes.
 
 ## Co-op controls
 
@@ -55,7 +59,7 @@ The host's **Difficulty** setting applies to both players. Each player can choos
 - **Install is blocked.** Verify the Steam build and the pinned x86 loader archive. If another loader is already installed, keep it intact and check for conflicts before proceeding.
 - **The games cannot connect.** Verify the host address, session key, TCP port, mod version, and network membership on both PCs. If the host firewall blocks Ori, allow its inbound TCP port on the trusted network.
 - **This profile belongs to another world.** Pick a fresh guest profile under **Connection settings**.
-- **The teammate is invisible.** Finish the prologue on both PCs, use Slot 1, and move into the same visible area.
+- **The teammate is invisible.** Check that both games loaded the slot the host selected, finish the prologue on both PCs, and move into the same visible area.
 
 The launcher and game use separate co-op profiles under `OriCoop/profiles`. Each profile's `game.log` can help with diagnosis. Remove local paths, network addresses, and other identifying details before sharing logs or screenshots.
 

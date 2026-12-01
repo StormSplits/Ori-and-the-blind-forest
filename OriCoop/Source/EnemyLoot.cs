@@ -57,6 +57,15 @@ namespace OriCoop
                 prefix: new HarmonyMethod(typeof(EnemyLoot), "ForgetPooledPickup"));
         }
 
+        public void StartSlot()
+        {
+            outgoing.Clear();
+            incoming.Clear();
+            seen.Clear();
+            deaths.Clear();
+            rotation = 0;
+        }
+
         private static void BeginDamage(DamageReciever __instance, Damage __0, out DropSource __state)
         {
             __state = currentSource;
@@ -65,7 +74,7 @@ namespace OriCoop
             if (__instance.NoHealthLeft || __0.Amount < __instance.Health || !SharedCampaign.InCampaign() ||
                 !SharedCombat.IdentifyDropSource(__instance, out scene, out id)) return;
             currentSource = new DropSource { Id = id, Scene = scene, Receiver = __instance,
-                Expires = Time.realtimeSinceStartup + Lifetime };
+                Expires = CoopClock.Now + Lifetime };
             instance.deaths[__0] = currentSource;
         }
 
@@ -112,7 +121,7 @@ namespace OriCoop
             if (instance.seen.ContainsKey(id)) return false;
             Guid room = CoopActions.SceneAt(__1);
             var drop = new Drop { Id = id, Scene = room == Guid.Empty ? source.Scene : room, Type = __0, State = __3, Position = __1, Velocity = __2,
-                Expires = Time.realtimeSinceStartup + Lifetime };
+                Expires = CoopClock.Now + Lifetime };
             if (!instance.Spawn(__instance, drop)) return true;
             instance.seen[id] = drop.Expires + 1f;
             if (instance.outgoing.Count == RetentionLimit) instance.outgoing.RemoveAt(0);

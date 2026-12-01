@@ -10,13 +10,14 @@ using UnityEngine;
 
 namespace OriCoop
 {
-    [BepInPlugin(Id, "Ori DE LAN Co-op", "0.5.0")]
+    [BepInPlugin(Id, "Ori DE LAN Co-op", "0.6.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         private const string Id = "ori.de.lan.coop";
         private const string AssemblyFingerprint = "18E70A4C96F093B6DC0ECE83AD2842FD45A130196F17A13008D202E7B69C1D88";
         private static string saveDirectory;
         private static SharedCampaign campaign;
+        private static Plugin instance;
         private FileStream profileLock;
         private PeerSession session;
         private TeammateRenderer avatar;
@@ -26,6 +27,7 @@ namespace OriCoop
         private SharedSceneMotion motion;
         private ProtectedEncounters encounters;
         private CoopHud hud;
+        private CoopLobby lobby;
         private PlayerFrame currentFrame;
         private string lastStatus;
         private bool ready;
@@ -34,7 +36,7 @@ namespace OriCoop
         private float lastReceivedAt;
         private PlayerFrame lastReceived;
         private byte[] lastPayload;
-        private bool wasConnected;
+        private bool wasSharingWorld;
         private Harmony harmony;
 
         private void Awake()
@@ -72,6 +74,8 @@ namespace OriCoop
                     prefix: new HarmonyMethod(typeof(Plugin), "RepairSlotList"));
                 harmony.Patch(AccessTools.DeclaredMethod(typeof(GameController), "OnApplicationFocus"),
                     prefix: new HarmonyMethod(typeof(Plugin), "KeepCoopRunning"));
+                harmony.Patch(AccessTools.DeclaredMethod(typeof(ReturnToTitleScreenAction), "Perform"),
+                    prefix: new HarmonyMethod(typeof(Plugin), "SaveBeforeTitle"));
                 campaign = new SharedCampaign(hosting, profile, harmony);
                 coop = new CoopActions(hosting, profile, Config, harmony, campaign);
                 combat = new SharedCombat(hosting, coop, harmony);
@@ -80,10 +84,12 @@ namespace OriCoop
                 encounters = new ProtectedEncounters(hosting, harmony, Config, message => Logger.LogInfo(message));
                 encounters.AttachWorld(campaign);
                 hud = new CoopHud(Config, hosting);
+                lobby = new CoopLobby(hosting, harmony, SelectSlot);
                 session = new PeerSession(hosting, address, port, secret, profile);
                 avatar = new TeammateRenderer(hud.Color);
                 Application.runInBackground = true;
                 DontDestroyOnLoad(gameObject);
+                instance = this;
                 ready = true;
                 Logger.LogInfo("Started " + mode + " on " + address + ":" + port + " with isolated saves");
             }
@@ -92,6 +98,42 @@ namespace OriCoop
                 Logger.LogError(error);
                 Application.Quit();
             }
+        }
+
+        private static void SaveBeforeTitle()
+        {
+            if (instance) instance.SaveOnExit();
+        }
+
+        private void OnApplicationQuit() { SaveOnExit(); }
+
+        private void SaveOnExit()
+        {
+            if (!ready) return;
+            var actor = CurrentPlayer();
+            if (!encounters.CanSaveOnExit(actor) || !Scenes.Manager || !Scenes.Manager.FindLoadedSceneRootFromPosition(actor.Position)) return;
+            var controller = GameController.Instance;
+            if (!controller.SaveGameController.CanPerformSave()) return;
+            try
+            {
+                controller.CreateCheckpoint();
+                controller.SaveGameController.PerformSave();
+            }
+            catch (Exception error) { Logger.LogWarning("Could not save the exit checkpoint. " + error.GetType().Name); }
+        }
+
+        private void SelectSlot(int index)
+        {
+            campaign.SelectSlot(index);
+            coop.StartSlot(index);
+            combat.StartSlot();
+            loot.StartSlot();
+            motion.StartSlot();
+            encounters.StartSlot();
+            currentFrame = new PlayerFrame();
+            lastPayload = null;
+            lastReceived = null;
+            avatar.Hide();
         }
 
         private static void CheckBuild()
@@ -193,7 +235,7 @@ namespace OriCoop
         private void LateUpdate()
         {
             if (!ready) return;
-            float now = Time.realtimeSinceStartup;
+            float realNow = Time.realtimeSinceStartup;
             string status = session.Status;
             if (!string.Equals(status, lastStatus, StringComparison.Ordinal))
             {
@@ -205,16 +247,34 @@ namespace OriCoop
             PlayerFrame frame;
             byte[] payload;
             session.ReadRemote(out frame, out payload);
-            coop.Update(sein, frame, now, encounters.Running);
-            combat.Update(sein, frame);
-            motion.Update(sein, frame, now);
             bool connected = session.Connected;
-            if (connected != wasConnected)
+            lobby.Update(frame, connected);
+            bool sharingWorld = connected && frame != null && lobby.Local.SharesWorld(frame.Lobby);
+            if (sharingWorld != wasSharingWorld)
             {
-                wasConnected = connected;
+                wasSharingWorld = sharingWorld;
                 campaign.ResetLink();
                 lastPayload = null;
             }
+            if (lobby.Paused)
+            {
+                if (realNow >= nextSend)
+                {
+                    nextSend = realNow + 0.025f;
+                    session.Publish((currentFrame ?? new PlayerFrame()).WithLobby(lobby.Local));
+                }
+                hud.UpdateMap(currentFrame, sharingWorld ? frame : null);
+                return;
+            }
+            if (!sharingWorld)
+            {
+                frame = null;
+                payload = null;
+            }
+            float now = CoopClock.Now;
+            coop.Update(sein, frame, now, encounters.Running);
+            combat.Update(sein, frame);
+            motion.Update(sein, frame, now);
             if (payload != null && payload.Length > 0 && payload != lastPayload)
             {
                 lastPayload = payload;
@@ -239,24 +299,29 @@ namespace OriCoop
                     session.Disconnect();
                 }
             }
-            encounters.Update(sein, frame, connected, now);
+            encounters.Update(sein, frame, sharingWorld, now);
             sein = CurrentPlayer();
             campaign.Update(sein, now);
             loot.Update(sein, now);
-            if (now >= nextSend)
+            if (realNow >= nextSend)
             {
-                nextSend = now + 0.025f;
+                nextSend = realNow + 0.025f;
                 currentFrame = sein ? Capture(sein) : new PlayerFrame();
+                currentFrame.Lobby = lobby.Local;
                 if (sein) coop.Populate(currentFrame, sein, now);
-                using (var stream = new MemoryStream())
-                using (var writer = new BinaryWriter(stream))
+                if (!sharingWorld) session.Publish(currentFrame);
+                else
                 {
-                    coop.Write(writer, now);
-                    combat.Write(writer, now);
-                    loot.Write(writer, now);
-                    motion.Write(writer);
-                    encounters.Write(writer);
-                    session.Publish(currentFrame, campaign.Send(stream.ToArray()));
+                    using (var stream = new MemoryStream())
+                    using (var writer = new BinaryWriter(stream))
+                    {
+                        coop.Write(writer, now);
+                        combat.Write(writer, now);
+                        loot.Write(writer, now);
+                        motion.Write(writer);
+                        encounters.Write(writer);
+                        session.Publish(currentFrame, campaign.Send(stream.ToArray()));
+                    }
                 }
             }
 
@@ -277,7 +342,7 @@ namespace OriCoop
 
         private void OnGUI()
         {
-            if (ready) hud.Draw(CurrentPlayer(), session.Remote, session.Connected, session.Status, campaign, coop, encounters);
+            if (ready) hud.Draw(CurrentPlayer(), session.Remote, session.Connected, session.Status, campaign, coop, encounters, lobby);
         }
 
         private static SeinCharacter CurrentPlayer()
@@ -286,7 +351,7 @@ namespace OriCoop
             var controller = GameController.Instance;
             var sein = Characters.Sein;
             if (!state || state.CurrentState != GameStateMachine.State.Game || !controller || controller.IsLoadingGame ||
-                SaveSlotsManager.CurrentSlotIndex != 0 || !sein || !sein.gameObject.activeInHierarchy ||
+                !SharedCampaign.IsSelectedSlot() || !sein || !sein.gameObject.activeInHierarchy ||
                 sein.PlatformBehaviour == null || sein.PlatformBehaviour.Visuals == null)
                 return null;
             return sein;
@@ -335,7 +400,9 @@ namespace OriCoop
 
         private void OnDestroy()
         {
+            if (instance == this) instance = null;
             if (session != null) session.Dispose();
+            if (lobby != null) lobby.Dispose();
             if (avatar != null) avatar.Dispose();
             if (encounters != null) encounters.Dispose();
             if (harmony != null) harmony.UnpatchSelf();

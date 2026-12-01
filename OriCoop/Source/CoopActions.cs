@@ -24,14 +24,15 @@ namespace OriCoop
 
         private const float SupportDistance = 10f;
         private static CoopActions instance;
-        private readonly Guid runId = Guid.NewGuid();
+        private Guid runId = Guid.NewGuid();
         private readonly bool host;
         private readonly List<Request> outbox = new List<Request>();
         private readonly Dictionary<CoopAction, CoopBinding> controls = new Dictionary<CoopAction, CoopBinding>();
         private readonly CoopBinding teleportKey, markerKey, focusKey;
         private readonly ConfigEntry<CoopLoadout> loadout;
         private readonly ConfigEntry<CoopDifficulty> difficulty;
-        private readonly string markerPath;
+        private readonly string profile;
+        private string markerPath;
         private readonly SharedCampaign world;
         private Guid remoteId;
         private int received, sent;
@@ -54,6 +55,7 @@ namespace OriCoop
             instance = this;
             host = hosting;
             this.world = world;
+            this.profile = profile;
             difficulty = config.Bind("Co-op", "Difficulty", CoopDifficulty.Normal, "Host rules for enemy health, recovery resources and checkpoints.");
             loadout = config.Bind("Co-op", "Loadout", CoopLoadout.Support, "Choose your co-op specialty. Ori's native Ability Tree remains on your personal save.");
             controls.Add(CoopAction.DonateHealth, new CoopBinding(config, "DonateHealth"));
@@ -63,7 +65,16 @@ namespace OriCoop
             teleportKey = new CoopBinding(config, "MeetAtSpiritWell");
             markerKey = new CoopBinding(config, "MapMarker");
             focusKey = new CoopBinding(config, "SpiritWellFocus");
-            markerPath = Path.Combine(profile, "map-marker.dat");
+            LoadMarker(0);
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(SeinDamageReciever), "OnRecieveDamage"), new HarmonyMethod(typeof(CoopActions), "OnDamage"));
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(SeinPickupProcessor), "OnCollectRestoreHealthPickup"), new HarmonyMethod(typeof(CoopActions), "HealthPickup"));
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(SeinPickupProcessor), "OnCollectEnergyOrbPickup"), new HarmonyMethod(typeof(CoopActions), "EnergyPickup"));
+        }
+
+        private void LoadMarker(int slot)
+        {
+            hasMarker = false;
+            markerPath = Path.Combine(SharedCampaign.SlotDirectory(profile, slot), "map-marker.dat");
             if (File.Exists(markerPath))
             {
                 using (var reader = new BinaryReader(File.OpenRead(markerPath)))
@@ -73,15 +84,25 @@ namespace OriCoop
                         hasMarker = ValidPosition(marker.x) && ValidPosition(marker.y) && ValidPosition(marker.z);
                     }
             }
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(SeinDamageReciever), "OnRecieveDamage"), new HarmonyMethod(typeof(CoopActions), "OnDamage"));
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(SeinPickupProcessor), "OnCollectRestoreHealthPickup"), new HarmonyMethod(typeof(CoopActions), "HealthPickup"));
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(SeinPickupProcessor), "OnCollectEnergyOrbPickup"), new HarmonyMethod(typeof(CoopActions), "EnergyPickup"));
+        }
+
+        public void StartSlot(int slot)
+        {
+            LoadMarker(slot);
+            runId = Guid.NewGuid();
+            remoteId = Guid.Empty;
+            remote = null;
+            outbox.Clear();
+            received = sent = healthRefund = energyRefund = 0;
+            acceptedMask = 0;
+            actionReady = attackUntil = automaticCheckpointAt = wellFocusUntil = NoticeUntil = 0;
+            automaticCheckpointScene = wellFocus = Guid.Empty;
         }
 
         private static bool InGame()
         {
             return GameStateMachine.Instance && GameStateMachine.Instance.CurrentState == GameStateMachine.State.Game &&
-                GameController.Instance && !GameController.Instance.IsLoadingGame && SaveSlotsManager.CurrentSlotIndex == 0;
+                GameController.Instance && !GameController.Instance.IsLoadingGame && SharedCampaign.IsSelectedSlot();
         }
 
         private static bool OnDamage(Damage __0)
@@ -307,7 +328,7 @@ namespace OriCoop
         private void Announce(string message)
         {
             Notice = message;
-            NoticeUntil = Time.realtimeSinceStartup + 3f;
+            NoticeUntil = CoopClock.Now + 3f;
         }
 
         public void Populate(PlayerFrame frame, SeinCharacter local, float now)

@@ -86,7 +86,7 @@ namespace OriCoop
         {
             Atlas atlas;
             if (atlasByFrame.TryGetValue(frame, out atlas) && atlas && atlas.Texture) return atlas;
-            float now = Time.realtimeSinceStartup;
+            float now = CoopClock.Now;
             if (now < nextAtlasScan) return null;
             nextAtlasScan = now + 1f;
             atlasByFrame.Clear();

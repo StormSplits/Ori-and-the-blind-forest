@@ -23,7 +23,10 @@ namespace OriCoop
         private static readonly FieldInfo SpawnedPickup = AccessTools.Field(typeof(CollectablePlaceholder), "m_instance");
         private static readonly FieldInfo PuzzleSolved = AccessTools.Field(typeof(TimedDoor), "m_isSolved");
         private static SharedCampaign instance;
-        private readonly WorldReplication replication;
+        private WorldReplication replication;
+        private readonly WorldReplication[] worlds = new WorldReplication[LobbyState.SlotCount];
+        private readonly string profile;
+        private int activeSlot;
         private readonly SharedProgress progress;
         private readonly int role;
         private readonly Dictionary<Guid, PickupBase> pickupTouches = new Dictionary<Guid, PickupBase>();
@@ -47,7 +50,8 @@ namespace OriCoop
         {
             instance = this;
             role = hosting ? 1 : 2;
-            replication = new WorldReplication(hosting, profile);
+            this.profile = profile;
+            worlds[0] = replication = new WorldReplication(hosting, profile);
             progress = new SharedProgress(this, hosting, harmony);
             Patch(harmony, typeof(SeinPickupProcessor), "OnCollectKeystonePickup", "CollectPickup");
             Patch(harmony, typeof(SeinPickupProcessor), "OnCollectMapStonePickup", "CollectPickup");
@@ -176,7 +180,29 @@ namespace OriCoop
         {
             return instance != null && GameStateMachine.Instance &&
                 GameStateMachine.Instance.CurrentState == GameStateMachine.State.Game && Characters.Sein &&
-                GameController.Instance && !GameController.Instance.IsLoadingGame && SaveSlotsManager.CurrentSlotIndex == 0;
+                GameController.Instance && !GameController.Instance.IsLoadingGame && IsSelectedSlot();
+        }
+
+        internal static bool IsSelectedSlot()
+        {
+            return instance != null && SaveSlotsManager.Instance && SaveSlotsManager.CurrentSlotIndex == instance.activeSlot;
+        }
+
+        internal static string SlotDirectory(string profile, int index)
+        {
+            return index == 0 ? profile : Path.Combine(profile, "slot-" + (index + 1));
+        }
+
+        public void SelectSlot(int index)
+        {
+            if (activeSlot == index) return;
+            if (worlds[index] == null)
+                worlds[index] = new WorldReplication(role == 1, Directory.CreateDirectory(SlotDirectory(profile, index)).FullName);
+            activeSlot = index;
+            replication = worlds[index];
+            replication.ResetLink();
+            ResetCampaign();
+            progress.ResetJournalCursor();
         }
 
         internal static Guid Entity(GuidOwner owner)
@@ -445,7 +471,7 @@ namespace OriCoop
 
         private static void ReadSaveTrailer(BinaryReader __0, bool __result)
         {
-            if (!__result || instance == null || SaveSlotsManager.CurrentSlotIndex != 0) return;
+            if (!__result || !IsSelectedSlot()) return;
             long remaining = __0.BaseStream.Length - __0.BaseStream.Position;
             int revision = 0;
             if (remaining == 8 && __0.ReadUInt32() == SaveTrailer) revision = __0.ReadInt32();
@@ -457,7 +483,7 @@ namespace OriCoop
 
         public byte[] WriteSaveTrailer(byte[] vanillaSave)
         {
-            if (SaveSlotsManager.CurrentSlotIndex != 0) return vanillaSave;
+            if (!IsSelectedSlot()) return vanillaSave;
             using (var stream = new MemoryStream(vanillaSave.Length + 8))
             using (var writer = new BinaryWriter(stream))
             {

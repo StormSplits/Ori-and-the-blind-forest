@@ -147,7 +147,7 @@ namespace OriCoop
         {
             AchievementAsset asset;
             if (achievements.TryGetValue(id, out asset) && asset) return true;
-            float now = Time.realtimeSinceStartup;
+            float now = CoopClock.Now;
             if (now < nextAchievementScan) return false;
             nextAchievementScan = now + 0.5f;
             foreach (AchievementAsset candidate in Resources.FindObjectsOfTypeAll(typeof(AchievementAsset)))
@@ -293,6 +293,12 @@ namespace OriCoop
         {
             inspectCheckpoint = true;
             replayed.Clear();
+        }
+
+        public void ResetJournalCursor()
+        {
+            nextAchievement = 0;
+            pendingAwards.Clear();
         }
 
         public void Reset()
